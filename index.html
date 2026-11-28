@@ -3,6 +3,226 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<!-- LM-KIT:START -->
+<meta name="description" content="You are the TOWER! Draw flight paths with your finger and land every plane. Mind the wind!">
+<meta name="theme-color" content="#0f2740">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Little Machines">
+<meta property="og:title" content="🗼 Tower Time — you are the tower at Little Airport!">
+<meta property="og:url" content="https://ansmou.github.io/tower-time/">
+<meta property="og:description" content="You are the TOWER! Draw flight paths with your finger and land every plane. Mind the wind!">
+<meta property="og:image" content="https://ansmou.github.io/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script>window.LM_CONFIG={"mute": false, "leaveNote": "Your current shift will stop. Your best level and plane totals are saved."};</script>
+<script>/* LM-KIT v1 - shared kid-friendly basics for the Little Machines games.
+   It NEVER renames, rewrites or deletes a game's saved data. */
+(function(){
+'use strict';
+if(window.LM)return;
+var CFG=window.LM_CONFIG||{};
+var LM=window.LM={version:1,cfg:CFG,hidden:false};
+function safe(f){try{return f();}catch(e){}}
+function el(t,c,h){var e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e;}
+
+/* 1. SAVED-DATA SAFETY NET
+   - keeps one untouched copy of each save the first time this version runs (small saves only)
+   - if the browser's storage is ever full, the safety copies are dropped first so they can
+     never stop a real save from working */
+safe(function(){
+  var S=window.localStorage,SUF='_backup_v1',_set=Storage.prototype.setItem;
+  if(!S)return;
+  Storage.prototype.setItem=function(k,v){
+    try{return _set.call(this,k,v);}
+    catch(e){
+      if(this===S&&String(k).slice(-SUF.length)!==SUF){
+        var freed=false;
+        try{Object.keys(S).forEach(function(x){if(x.slice(-SUF.length)===SUF){S.removeItem(x);freed=true;}});}catch(_){}
+        if(freed)return _set.call(this,k,v);
+      }
+      throw e;
+    }
+  };
+  var exact=CFG.saveKeys||[],pre=CFG.savePrefixes||[],used=0;
+  Object.keys(S).forEach(function(k){
+    if(k.slice(-SUF.length)===SUF)return;
+    var hit=exact.indexOf(k)>-1||pre.some(function(p){return k.indexOf(p)===0;});
+    if(!hit)return;
+    var raw=S.getItem(k);
+    if(raw&&raw.length<=400000&&used+raw.length<=1200000&&S.getItem(k+SUF)===null){
+      safe(function(){_set.call(S,k+SUF,raw);used+=raw.length;});
+    }
+  });
+});
+
+/* 2. AUDIO: every AudioContext goes through one gain node (global mute) and is
+   suspended while the app is hidden (no sound from a background tab) */
+var ctxs=[],muted=false;
+if(CFG.mute)safe(function(){muted=localStorage.getItem('lmMute')==='1';});
+safe(function(){
+  var Base=window.AudioContext||window.webkitAudioContext;
+  if(!Base)return;
+  var W=function(){
+    var c=arguments.length?new Base(arguments[0]):new Base();
+    safe(function(){
+      var real=c.destination,g=c.createGain();
+      g.gain.value=muted?0:1;g.connect(real);
+      Object.defineProperty(c,'destination',{configurable:true,get:function(){return g;}});
+      c.__lmGain=g;
+    });
+    ctxs.push(c);
+    return c;
+  };
+  W.prototype=Base.prototype;
+  window.AudioContext=W;window.webkitAudioContext=W;
+});
+LM._ctxs=ctxs; /* exposed for testing */
+LM.isMuted=function(){return muted;};
+LM.setMuted=function(m){
+  muted=!!m;
+  safe(function(){localStorage.setItem('lmMute',muted?'1':'0');});
+  ctxs.forEach(function(c){safe(function(){c.__lmGain.gain.setTargetAtTime(muted?0:1,c.currentTime,.02);});});
+  if(LM.refreshMute)LM.refreshMute();
+};
+
+/* 3. PAUSE WHEN HIDDEN: sound stops and interval timers hold still while the tab/app is in the
+   background; games can also listen for the 'lm:hidden' / 'lm:visible' events */
+document.addEventListener('visibilitychange',function(){
+  LM.hidden=document.hidden;
+  ctxs.forEach(function(c){safe(function(){if(document.hidden||LM.paused)c.suspend();else c.resume();});});
+  safe(function(){window.dispatchEvent(new Event(document.hidden?'lm:hidden':'lm:visible'));});
+});
+safe(function(){
+  var si=window.setInterval;
+  window.setInterval=function(fn,ms){
+    if(typeof fn!=='function')return si.apply(window,arguments);
+    var rest=Array.prototype.slice.call(arguments,2);
+    return si.call(window,function(){if(document.hidden||LM.paused)return;return fn.apply(this,rest);},ms);
+  };
+});
+/* while the "Back to Little Machines?" box is open, the game behind it freezes (frames and timers hold still, sound pauses) */
+safe(function(){
+  var raf=window.requestAnimationFrame;
+  window.requestAnimationFrame=function(cb){
+    return raf.call(window,function wrap(t){if(LM.paused){raf.call(window,wrap);return;}return cb(t);});
+  };
+});
+LM.paused=false;
+LM.setPaused=function(p){
+  p=!!p;if(p===LM.paused)return;
+  LM.paused=p;
+  ctxs.forEach(function(c){safe(function(){if(p||document.hidden)c.suspend();else c.resume();});});
+  safe(function(){window.dispatchEvent(new Event(p?'lm:modal-open':'lm:modal-close'));});
+};
+
+/* "last played" note for the hub's Continue button: one NEW key, never touches a game's own data */
+safe(function(){
+  var g=location.pathname.split('/').filter(Boolean)[0];
+  if(g&&!/\.html?$/.test(g))localStorage.setItem('lmLast',JSON.stringify({g:g,t:Date.now()}));
+});
+
+/* 4. SMALL HELPERS FOR GAMES */
+LM.read=function(k,d){try{var r=localStorage.getItem(k);return r==null?d:JSON.parse(r);}catch(e){return d;}};
+LM.write=function(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true;}catch(e){return false;}};
+LM.download=function(name,text,mime){
+  safe(function(){
+    var b=new Blob([text],{type:mime||'application/json'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);
+  });
+};
+
+/* 5. "HOME" BUTTON (always asks first) AND, WHERE A GAME HAS NO SOUND BUTTON, A MUTE BUTTON */
+function askLeave(){
+  if(document.getElementById('lmLeave'))return;
+  var o=el('div','lmOv'),card=el('div','lmCard');
+  o.id='lmLeave';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');
+  card.innerHTML='<h2>🏠 Back to Little Machines?</h2><p></p>';
+  card.querySelector('p').textContent=CFG.leaveNote||'Your saved progress is kept.';
+  var keep=el('button','lmBtn lmKeep','💚 Keep playing'),go=el('button','lmBtn lmGo','🏠 Yes, go home');
+  keep.type='button';go.type='button';
+  function close(){o.remove();LM.setPaused(false);}
+  keep.onclick=close;
+  go.onclick=function(){location.href=CFG.homeUrl||'/';};
+  card.appendChild(keep);card.appendChild(go);o.appendChild(card);
+  o.addEventListener('click',function(e){if(e.target===o)close();});
+  o.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
+  document.body.appendChild(o);LM.setPaused(true);keep.focus();
+}
+
+/* 6. SCREEN-READER NAMES for emoji-only buttons */
+var ICON={'🔊':'Sound','🔇':'Sound','⏸':'Pause','▶':'Play','✕':'Close','✖':'Close','❌':'Close',
+  '↩':'Undo','↪':'Redo','➕':'Zoom in','➖':'Zoom out','🏠':'Home','📷':'Change camera view',
+  '🗑':'Delete','✏':'Rename','✅':'Done','🔄':'Turn','↺':'Start over'};
+function nameOf(b){
+  if(b.hasAttribute('aria-label')||b.getAttribute('aria-labelledby'))return;
+  var t=(b.textContent||'').replace(/\s+/g,' ').trim();
+  if(!t){if(b.title)b.setAttribute('aria-label',b.title);return;}
+  if(/[A-Za-z0-9]/.test(t))return;
+  var k=t.replace(/️/g,''),first=Array.from(k)[0];
+  var n=ICON[k]||ICON[first]||b.title;
+  if(n)b.setAttribute('aria-label',n);
+}
+function labelIn(n){
+  if(n.nodeType!==1)return;
+  if(n.tagName==='BUTTON')nameOf(n);
+  var bs=n.querySelectorAll?n.querySelectorAll('button'):[];
+  for(var i=0;i<bs.length;i++)nameOf(bs[i]);
+}
+
+function ready(f){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();}
+ready(function(){
+  var b=document.body;if(!b)return;
+  if(CFG.home!==false){
+    var h=el('button','','🏠');h.id='lmHome';h.type='button';
+    h.setAttribute('aria-label','Back to Little Machines');h.title='Back to Little Machines';
+    if(CFG.homeStyle)h.style.cssText+=CFG.homeStyle;
+    h.addEventListener('click',askLeave);b.appendChild(h);
+  }
+  if(CFG.mute){
+    var m=el('button','','');m.id='lmMute';m.type='button';
+    if(CFG.muteStyle)m.style.cssText+=CFG.muteStyle;
+    LM.refreshMute=function(){
+      m.textContent=muted?'🔇':'🔊';
+      m.setAttribute('aria-label',muted?'Sound is off. Tap to turn on':'Sound is on. Tap to turn off');
+    };
+    m.addEventListener('click',function(){LM.setMuted(!muted);});
+    LM.refreshMute();b.appendChild(m);
+  }
+  labelIn(b);
+  safe(function(){
+    new MutationObserver(function(ms){ms.forEach(function(mu){for(var i=0;i<mu.addedNodes.length;i++)labelIn(mu.addedNodes[i]);});})
+      .observe(b,{childList:true,subtree:true});
+  });
+});
+})();</script>
+<style id="lm-kit">/* LM-KIT v1 - shared kid-friendly basics */
+html{-webkit-tap-highlight-color:transparent}
+body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-select:text}
+button,[role="button"],a{touch-action:manipulation}
+:focus-visible{outline:3px solid #ffb64d;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+#lmHome,#lmMute{position:fixed;z-index:2147483000;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+  border-radius:50%;border:3px solid #17395c;background:rgba(255,252,246,.96);color:#17395c;
+  font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  box-shadow:0 3px 0 rgba(23,57,92,.35);touch-action:manipulation;font-family:inherit}
+#lmHome{top:calc(6px + env(safe-area-inset-top,0px));left:calc(6px + env(safe-area-inset-left,0px))}
+#lmMute{top:calc(6px + env(safe-area-inset-top,0px));right:calc(6px + env(safe-area-inset-right,0px))}
+#lmHome:active,#lmMute:active{transform:translateY(2px);box-shadow:none}
+.lmOv{position:fixed;inset:0;z-index:2147483600;background:rgba(23,57,92,.55);display:flex;
+  align-items:center;justify-content:center;padding:16px}
+.lmCard{background:#fffdf8;border:4px solid #17395c;border-radius:22px;max-width:340px;width:100%;padding:18px;
+  text-align:center;color:#17395c;font-family:'Quicksand','Comic Sans MS','Segoe UI',system-ui,sans-serif}
+.lmCard h2{margin:0 0 6px;font-size:1.15rem}
+.lmCard p{margin:6px 0 14px;font-size:.95rem;font-weight:600;line-height:1.35}
+.lmBtn{display:block;width:100%;min-height:48px;margin:8px 0 0;border-radius:999px;border:3px solid #17395c;
+  font-weight:800;font-size:1rem;line-height:1.2;font-family:inherit;color:#17395c;cursor:pointer;touch-action:manipulation}
+.lmKeep{background:#9fd6a8}
+.lmGo{background:#fff}</style>
+<!-- LM-KIT:END -->
 <title>🗼 Tower Time — you are the tower at Little Airport!</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗼</text></svg>">
 <style>
@@ -78,6 +298,59 @@
   .skPulse{animation:skp 1.4s ease-in-out infinite}
   @keyframes skp{0%,100%{opacity:.4}50%{opacity:1}}
 </style>
+<!-- LM-FIXES:START -->
+<style id="lm-fixes">
+/* Tower Time: 44px pause/sound buttons, 12px+ text, darker hint highlight, Home at the bottom-left (never on the top bar).
+   Wide screens (desktop / landscape phone): the play area is a 1:2 column that is already as tall as the window,
+   so the scores + buttons move into the empty space beside it and cards/overlays use the whole window. */
+
+/* --- top bar --- */
+#topbar{background-color:rgba(255,255,255,.9)}   /* solid fallback under the gradient: the title is dark navy on near-white, ~10:1 */
+#topbar .logo{flex:none}
+.chips{display:grid;grid-template-columns:repeat(2,auto);gap:4px 5px;justify-content:center;flex:1}
+.chip{font-size:.8rem;padding:3px 8px;text-align:center}
+.tools{flex:none}
+.tools button{min-width:44px;min-height:44px;font-size:1.1rem;line-height:1;padding:4px 8px}
+#toasts{top:72px}
+.toast{font-size:.85rem}
+
+/* --- bottom: hint leaves room for Home (kit button, bottom-left) --- */
+#lmHome{top:auto;bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+#hint{left:58px;font-size:.88rem}
+#hint b{color:#c1121f}   /* was #e63946 (4.2:1 on white) */
+
+/* --- cards / overlays --- */
+.ov{overflow:auto;align-items:center;align-items:safe center}
+.card button{min-height:48px}
+#saveLine{text-align:center;white-space:pre-line;font-size:.9rem;font-weight:800;color:#3f6a94;margin:8px 0 0}
+
+/* --- short screens (landscape phones): keep the start card and its button on screen --- */
+@media (max-height:520px){
+  .card{padding:12px 16px 14px}
+  .card h1{font-size:1.1rem;margin-bottom:4px}
+  .card p{margin:4px 0;font-size:.85rem;line-height:1.4}
+  .card button{min-height:44px;padding:8px 22px;font-size:1.05rem;margin-top:8px}
+}
+
+/* --- wide screens: scores/buttons beside the column, overlays over the whole window --- */
+@media (min-aspect-ratio:3/2) and (min-width:560px){
+  #topbar{position:fixed;top:12px;bottom:auto;left:auto;right:calc(50% + (100dvh - 16px)/4 + 14px);
+          width:176px;flex-direction:column;align-items:stretch;gap:8px;padding:10px;
+          background:#fff;border:3px solid #17395c;border-radius:18px;box-shadow:0 5px 0 rgba(23,57,92,.35)}
+  #topbar .logo{margin:0;text-align:center;font-size:1rem}
+  .chips{flex:none}
+  .tools{justify-content:center;gap:8px}
+  #toasts{top:10px}
+  #hint{left:8px}
+  #lmHome{left:auto;right:calc(50% + (100dvh - 16px)/4 + 14px);bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+  .ov{position:fixed}
+  .card{max-width:480px}
+}
+@media (min-aspect-ratio:3/2) and (max-height:520px){
+  #hint{font-size:.8rem;padding:5px 8px;bottom:6px}
+}
+</style>
+<!-- LM-FIXES:END -->
 </head>
 <body>
 <div id="stage">
@@ -116,8 +389,9 @@
       <rect id="thrBot" x="184" y="750" width="82" height="46" fill="#2fbf71" opacity=".25" rx="6"/>
       <text id="arrTop" x="278" y="176" font-size="22" fill="#2fbf71">⬇</text>
       <text id="arrBot" x="278" y="782" font-size="22" fill="#2fbf71" opacity=".25">⬆</text>
-      <text id="lblTop" x="225" y="216" font-size="20" fill="#fff" text-anchor="middle">18</text>
-      <text id="lblBot" x="225" y="742" font-size="20" fill="#fff" text-anchor="middle">36</text>
+      <!-- the outline (runway colour, painted under the digits) hides the white centre-line dashes that used to run through the numbers -->
+      <text id="lblTop" x="225" y="218" font-size="22" fill="#fff" stroke="#46525e" stroke-width="7" stroke-linejoin="round" paint-order="stroke" text-anchor="middle">18</text>
+      <text id="lblBot" x="225" y="742" font-size="22" fill="#fff" stroke="#46525e" stroke-width="7" stroke-linejoin="round" paint-order="stroke" text-anchor="middle">36</text>
       <!-- threshold bars -->
       <g fill="#fff">
         <rect x="200" y="156" width="5" height="24"/><rect x="211" y="156" width="5" height="24"/><rect x="222" y="156" width="5" height="24"/><rect x="233" y="156" width="5" height="24"/><rect x="244" y="156" width="5" height="24"/>
@@ -200,6 +474,7 @@
       <p>✏️ <b>Draw a line with your finger</b> from a plane to the <b>GLOWING</b> runway end — it follows your line and lands!</p>
       <p>🌬️ Mind the <b>wind</b>: the glowing end changes. Wrong end? The plane does a funny <b>go-around</b> 🌀 — no worries!</p>
       <p>🚀 Parked planes sometimes shout <b>READY!</b> — draw them a path to the runway for take-off.</p>
+      <p id="saveLine" style="display:none"></p>
       <button id="btnStart">▶ START SHIFT</button>
     </div>
   </div>
@@ -257,6 +532,18 @@ const sClick=()=>tone(650,.06,'triangle',.22);
 const S={started:false,paused:false,landed:0,departed:0,level:1,
          windDir:90,windLabel:'18',   // 90 = land flying DOWN (enter top), -90 = land flying UP (enter bottom)
          runwayBusy:false,nextSpawn:2.5,windTimer:95,seq:0,skNext:4,firstLanded:false};
+/* saved records (new key, additive - this game never saved anything before): kept in this browser only */
+const SAVE_KEY='towerTime';
+function loadSave(){try{const d=JSON.parse(localStorage.getItem(SAVE_KEY));return d&&typeof d==='object'?d:{};}catch(e){return {};}}
+function writeSave(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVED));}catch(e){}}
+const SAVED=Object.assign({bestLevel:1,bestLanded:0,landed:0,departed:0},loadSave());
+['bestLevel','bestLanded','landed','departed'].forEach(k=>{const n=Math.floor(Number(SAVED[k]));SAVED[k]=Number.isFinite(n)&&n>=0?n:0;});
+if(SAVED.bestLevel<1)SAVED.bestLevel=1;
+function noteSave(){
+  if(S.level>SAVED.bestLevel)SAVED.bestLevel=S.level;
+  if(S.landed>SAVED.bestLanded)SAVED.bestLanded=S.landed;
+  writeSave();
+}
 const planes=[];
 const GATES=[
   {x:72, y:806,occupied:null},
@@ -378,7 +665,7 @@ function doLand(p){
 }
 function finishRoll(p){
   S.runwayBusy=false;
-  S.landed++;updateChips();
+  S.landed++;SAVED.landed++;updateChips();
   if(!S.firstLanded){S.firstLanded=true;setHint('🚀 Watch for planes shouting <b>READY!</b> — draw them to the runway too!');}
   const gt=freeGate();
   if(gt){
@@ -392,6 +679,7 @@ function finishRoll(p){
     toast('🅿️ Gates are full — <b>'+p.name+'</b> waits at the runway end.');
   }
   checkLevel();
+  noteSave();
 }
 function startDeparture(p){
   p.state='lineup';p.t=0;S.runwayBusy=true;
@@ -494,6 +782,7 @@ function updatePlane(p,dt){
         p.state='gone';p.g.remove();
         toast('☁️ <b>'+p.name+'</b> is airborne. Bye! 👋');
         checkLevel();
+        SAVED.departed++;noteSave();
       }
       break;}
     case 'waitgate':{
@@ -611,8 +900,8 @@ let factT=null;
 function showFact(txt){
   const old=$('factBubble');
   if(old)old.remove();
-  const d=el('foreignObject',{x:35,y:330,width:380,height:110},svg);
-  d.innerHTML='<div xmlns="http://www.w3.org/1999/xhtml" style="background:#fffbe8;border:3px solid #ff9f1c;border-radius:12px;padding:8px 10px;font-size:12.5px;font-weight:700;color:#17395c;line-height:1.35">'+txt+'</div>';
+  const d=el('foreignObject',{x:35,y:330,width:380,height:132},svg);
+  d.innerHTML='<div xmlns="http://www.w3.org/1999/xhtml" style="background:#fffbe8;border:3px solid #ff9f1c;border-radius:12px;padding:8px 10px;font-size:15px;font-weight:700;color:#17395c;line-height:1.35">'+txt+'</div>';
   clearTimeout(factT);
   factT=setTimeout(()=>d.remove(),6500);
 }
@@ -659,6 +948,11 @@ setInterval(()=>{
 },200);
 
 /* ---------------- buttons ---------------- */
+/* returning controllers: show their records on the start card */
+if(SAVED.landed>0||SAVED.departed>0){
+  $('saveLine').style.display='';
+  $('saveLine').textContent='⭐ Best level '+SAVED.bestLevel+' · 🛬 '+SAVED.bestLanded+' landed in one shift\n🛬 '+SAVED.landed+' landed · 🛫 '+SAVED.departed+' took off, all together';
+}
 $('btnStart').addEventListener('click',()=>{
   audioInit();sClick();
   $('startOv').classList.remove('show');
@@ -666,13 +960,18 @@ $('btnStart').addEventListener('click',()=>{
   setHint('✏️ Draw a line from a plane to the <b>GLOWING</b> runway end!');
   toast('🎧 <b>Tower</b>: Good morning! First plane is coming — guide it in!');
 });
-$('btnPause').addEventListener('click',()=>{
-  if(!S.started)return;
-  sClick();
+function showPause(){
   S.paused=true;
   $('pauseStats').textContent='🛬 '+S.landed+' landed · 🛫 '+S.departed+' departed · ⭐ level '+S.level;
   $('pauseOv').classList.add('show');
+}
+$('btnPause').addEventListener('click',()=>{
+  if(!S.started)return;
+  sClick();
+  showPause();
 });
+/* tab hidden / app in the background: hold the shift on the pause card, so nothing is waiting for the kid when they come back */
+window.addEventListener('lm:hidden',()=>{if(S.started&&!S.paused)showPause();});
 $('btnResume').addEventListener('click',()=>{
   sClick();S.paused=false;$('pauseOv').classList.remove('show');
 });
